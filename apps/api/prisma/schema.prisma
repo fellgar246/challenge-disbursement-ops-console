@@ -1,0 +1,48 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DisbursementStatus {
+  pending
+  approved
+  rejected
+}
+
+model Disbursement {
+  id              String             @id
+  tenderoId       String             @map("tendero_id")
+  distribuidorId  String             @map("distribuidor_id")
+  amountCents     Int                @map("amount_cents")
+  currency        String             @db.Char(3)
+  status          DisbursementStatus
+  createdAt       DateTime           @default(now()) @map("created_at")
+  decidedAt       DateTime?          @map("decided_at")
+  decidedBy       String?            @map("decided_by")
+  rejectReason    String?            @map("reject_reason")
+  auditEvents     AuditEvent[]
+
+  @@index([status, createdAt(sort: Desc), id(sort: Desc)], map: "disbursements_status_created_id_idx")
+  @@index([distribuidorId], map: "disbursements_distribuidor_id_idx")
+  @@index([amountCents], map: "disbursements_amount_cents_idx")
+  @@map("disbursements")
+}
+
+model AuditEvent {
+  id             String             @id
+  disbursementId String             @map("disbursement_id")
+  fromStatus     DisbursementStatus @map("from_status")
+  toStatus       DisbursementStatus @map("to_status")
+  actor          String
+  reason         String?
+  createdAt      DateTime           @default(now()) @map("created_at")
+  disbursement   Disbursement       @relation(fields: [disbursementId], references: [id], onDelete: Restrict)
+
+  @@unique([disbursementId, toStatus], map: "audit_events_disbursement_terminal_unique")
+  @@index([disbursementId, createdAt], map: "audit_events_disbursement_created_idx")
+  @@map("audit_events")
+}

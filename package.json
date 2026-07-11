@@ -1,0 +1,29 @@
+{
+  "name": "disbursement-ops",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:api": "pnpm --filter @disbursement-ops/api dev",
+    "dev:web": "pnpm --filter @disbursement-ops/web dev",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build",
+    "db:generate": "pnpm --filter @disbursement-ops/api db:generate",
+    "db:migrate": "pnpm --filter @disbursement-ops/api db:migrate",
+    "db:seed": "pnpm --filter @disbursement-ops/api db:seed",
+    "db:verify": "pnpm --filter @disbursement-ops/api db:verify",
+    "db:reset": "pnpm --filter @disbursement-ops/api db:reset",
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,yaml,yml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,json,md,yaml,yml}\"",
+    "postinstall": "pnpm --filter @disbursement-ops/shared build"
+  },
+  "devDependencies": {
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.3"
+  }
+}
