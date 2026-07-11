@@ -1,5 +1,9 @@
 import { DisbursementStatus } from '@prisma/client';
-import { mapDisbursementToHttp } from './disbursement.mapper';
+import {
+  mapAuditEventToHttp,
+  mapDisbursementDetailToHttp,
+  mapDisbursementToHttp,
+} from './disbursement.mapper';
 
 describe('mapDisbursementToHttp', () => {
   const baseRecord = {
@@ -73,5 +77,75 @@ describe('mapDisbursementToHttp', () => {
     expect(mapped).not.toHaveProperty('distribuidorId');
     expect(mapped).not.toHaveProperty('amountCents');
     expect(mapped).not.toHaveProperty('createdAt');
+  });
+});
+
+describe('mapAuditEventToHttp', () => {
+  it('maps audit event fields to snake_case', () => {
+    const mapped = mapAuditEventToHttp({
+      id: 'aud_test001',
+      disbursementId: 'dsb_test001',
+      fromStatus: DisbursementStatus.pending,
+      toStatus: DisbursementStatus.approved,
+      actor: 'ops_demo',
+      reason: null,
+      createdAt: new Date('2026-05-21T12:00:00.000Z'),
+    });
+
+    expect(mapped).toEqual({
+      id: 'aud_test001',
+      disbursement_id: 'dsb_test001',
+      from_status: 'pending',
+      to_status: 'approved',
+      actor_id: 'ops_demo',
+      reason: null,
+      created_at: '2026-05-21T12:00:00.000Z',
+    });
+  });
+});
+
+describe('mapDisbursementDetailToHttp', () => {
+  const baseRecord = {
+    id: 'dsb_test001',
+    tenderoId: 'usr_t001',
+    distribuidorId: 'dist_001',
+    amountCents: 250000,
+    currency: 'MXN',
+    status: DisbursementStatus.pending,
+    createdAt: new Date('2026-05-20T10:30:00.000Z'),
+    decidedAt: null,
+    decidedBy: null,
+    rejectReason: null,
+  };
+
+  it('includes an empty audit log for pending disbursements', () => {
+    const mapped = mapDisbursementDetailToHttp(baseRecord, []);
+    expect(mapped.audit_log).toEqual([]);
+  });
+
+  it('includes audit events in detail', () => {
+    const mapped = mapDisbursementDetailToHttp(
+      {
+        ...baseRecord,
+        status: DisbursementStatus.rejected,
+        decidedAt: new Date('2026-05-21T12:00:00.000Z'),
+        decidedBy: 'ops_demo',
+        rejectReason: 'Reason',
+      },
+      [
+        {
+          id: 'aud_test001',
+          disbursementId: 'dsb_test001',
+          fromStatus: DisbursementStatus.pending,
+          toStatus: DisbursementStatus.rejected,
+          actor: 'ops_demo',
+          reason: 'Reason',
+          createdAt: new Date('2026-05-21T12:00:00.000Z'),
+        },
+      ],
+    );
+
+    expect(mapped.audit_log).toHaveLength(1);
+    expect(mapped.audit_log[0]?.actor_id).toBe('ops_demo');
   });
 });

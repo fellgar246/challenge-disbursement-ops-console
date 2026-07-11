@@ -316,6 +316,7 @@ describe('Disbursements API (integration)', () => {
       .expect(200);
 
     expect(response.body.data.id).toBe('dsb_itest010');
+    expect(response.body.data.audit_log).toEqual([]);
     expect(response.headers['x-request-id']).toBeDefined();
   });
 

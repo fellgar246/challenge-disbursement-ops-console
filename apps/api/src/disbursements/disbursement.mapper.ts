@@ -1,5 +1,12 @@
-import { Disbursement, DisbursementSchema } from '@disbursement-ops/shared';
-import { Disbursement as PrismaDisbursement } from '@prisma/client';
+import {
+  AuditEvent,
+  AuditEventSchema,
+  Disbursement,
+  DisbursementDetail,
+  DisbursementDetailSchema,
+  DisbursementSchema,
+} from '@disbursement-ops/shared';
+import { AuditEvent as PrismaAuditEvent, Disbursement as PrismaDisbursement } from '@prisma/client';
 
 export function mapDisbursementToHttp(record: PrismaDisbursement): Disbursement {
   return DisbursementSchema.parse({
@@ -13,5 +20,27 @@ export function mapDisbursementToHttp(record: PrismaDisbursement): Disbursement 
     decided_at: record.decidedAt?.toISOString() ?? null,
     decided_by: record.decidedBy ?? null,
     reject_reason: record.rejectReason ?? null,
+  });
+}
+
+export function mapAuditEventToHttp(record: PrismaAuditEvent): AuditEvent {
+  return AuditEventSchema.parse({
+    id: record.id,
+    disbursement_id: record.disbursementId,
+    from_status: record.fromStatus,
+    to_status: record.toStatus,
+    actor_id: record.actor,
+    created_at: record.createdAt.toISOString(),
+    reason: record.reason ?? null,
+  });
+}
+
+export function mapDisbursementDetailToHttp(
+  record: PrismaDisbursement,
+  auditEvents: PrismaAuditEvent[],
+): DisbursementDetail {
+  return DisbursementDetailSchema.parse({
+    ...mapDisbursementToHttp(record),
+    audit_log: auditEvents.map(mapAuditEventToHttp),
   });
 }

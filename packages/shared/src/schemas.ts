@@ -3,10 +3,32 @@ import { z } from 'zod';
 export const DisbursementStatusSchema = z.enum(['pending', 'approved', 'rejected']);
 export type DisbursementStatus = z.infer<typeof DisbursementStatusSchema>;
 
+export const DisbursementActionSchema = z.enum(['approve', 'reject']);
+export type DisbursementAction = z.infer<typeof DisbursementActionSchema>;
+
 export const CurrencyCodeSchema = z
   .string()
   .regex(/^[A-Z]{3}$/, 'Currency must be a three-letter uppercase code');
 export type CurrencyCode = z.infer<typeof CurrencyCodeSchema>;
+
+export const ActorIdSchema = z
+  .string()
+  .transform((value) => value.trim())
+  .pipe(
+    z
+      .string()
+      .min(1, 'Actor id must not be empty')
+      .max(100, 'Actor id must not exceed 100 characters')
+      .refine(
+        (value) => ![...value].some((char) => {
+          const code = char.charCodeAt(0);
+          return code <= 0x1f || code === 0x7f;
+        }),
+        'Actor id contains invalid characters',
+      )
+      .refine((value) => !/[<>"'`;]/.test(value), 'Actor id contains unsafe characters'),
+  );
+export type ActorId = z.infer<typeof ActorIdSchema>;
 
 export const DisbursementSchema = z.object({
   id: z.string(),
@@ -27,11 +49,16 @@ export const AuditEventSchema = z.object({
   disbursement_id: z.string(),
   from_status: DisbursementStatusSchema,
   to_status: DisbursementStatusSchema,
-  actor: z.string(),
+  actor_id: z.string(),
   created_at: z.string().datetime(),
   reason: z.string().nullable(),
 });
 export type AuditEvent = z.infer<typeof AuditEventSchema>;
+
+export const DisbursementDetailSchema = DisbursementSchema.extend({
+  audit_log: z.array(AuditEventSchema),
+});
+export type DisbursementDetail = z.infer<typeof DisbursementDetailSchema>;
 
 export const PaginationSchema = z.object({
   next_cursor: z.string().nullable(),
@@ -46,17 +73,32 @@ export const ListDisbursementsResponseSchema = z.object({
 export type ListDisbursementsResponse = z.infer<typeof ListDisbursementsResponseSchema>;
 
 export const GetDisbursementResponseSchema = z.object({
-  data: DisbursementSchema,
+  data: DisbursementDetailSchema,
 });
 export type GetDisbursementResponse = z.infer<typeof GetDisbursementResponseSchema>;
 
+export const DecisionResponseSchema = z.object({
+  data: DisbursementSchema,
+});
+export type DecisionResponse = z.infer<typeof DecisionResponseSchema>;
+
 export const RejectDisbursementBodySchema = z.object({
-  reject_reason: z
+  reason: z
     .string()
     .transform((value) => value.trim())
     .pipe(z.string().min(3).max(500)),
 });
 export type RejectDisbursementBody = z.infer<typeof RejectDisbursementBodySchema>;
+
+export const SeedDisbursementsResponseSchema = z.object({
+  data: z.object({
+    created_disbursements: z.number().int().min(0),
+    created_audit_events: z.number().int().min(0),
+    total_demo_disbursements: z.number().int().min(0),
+    total_demo_audit_events: z.number().int().min(0),
+  }),
+});
+export type SeedDisbursementsResponse = z.infer<typeof SeedDisbursementsResponseSchema>;
 
 export const ApiErrorSchema = z.object({
   error: z.object({
@@ -77,5 +119,7 @@ export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 export const ERROR_CODES = {
   VALIDATION_ERROR: 'VALIDATION_ERROR',
   DISBURSEMENT_NOT_FOUND: 'DISBURSEMENT_NOT_FOUND',
+  INVALID_STATE_TRANSITION: 'INVALID_STATE_TRANSITION',
+  ROUTE_NOT_AVAILABLE: 'ROUTE_NOT_AVAILABLE',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;

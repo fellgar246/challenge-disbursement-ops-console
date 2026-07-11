@@ -173,11 +173,11 @@ describe('parseDisbursementIdParam', () => {
 });
 
 describe('RejectDisbursementBodySchema', () => {
-  it('trims reject reason before validation', () => {
+  it('trims reason before validation', () => {
     const result = RejectDisbursementBodySchema.parse({
-      reject_reason: '  valid reason  ',
+      reason: '  valid reason  ',
     });
 
-    expect(result.reject_reason).toBe('valid reason');
+    expect(result.reason).toBe('valid reason');
   });
 });
