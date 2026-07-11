@@ -1,0 +1,648 @@
+openapi: 3.1.0
+info:
+  title: Disbursement Operations API
+  version: 1.0.0
+  description: |
+    HTTP API for reviewing and deciding credit disbursement requests.
+    Implements list/detail queries with cursor pagination, transactional
+    approve/reject decisions with idempotent replay, append-only audit history,
+    and a non-production seed endpoint for local development and evaluation.
+
+servers:
+  - url: http://localhost:3001
+    description: Local development and Docker Compose
+
+# Authentication and authorization are intentionally outside this MVP.
+# X-Actor-Id attributes demo decisions but is not a security scheme.
+security: []
+
+tags:
+  - name: System
+    description: Process-level operational endpoints.
+  - name: Disbursements
+    description: Query, decision, audit history, and local demo-data operations.
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: Health check
+      description: |
+        Returns process-level health. A successful response confirms that the
+        API process can serve HTTP requests; it does not query PostgreSQL.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Service is running
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+                service: disbursement-ops-api
+
+  /v1/disbursements:
+    get:
+      tags: [Disbursements]
+      operationId: listDisbursements
+      summary: List disbursements
+      description: |
+        Returns a cursor-paginated list ordered by `created_at` descending,
+        then `id` descending for stable ordering.
+
+        Filters combine with logical AND. Amount bounds are inclusive.
+        Omitted `status` returns disbursements in any state.
+        Clients must restart pagination when filters change.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/StatusQuery'
+        - $ref: '#/components/parameters/DistribuidorIdQuery'
+        - $ref: '#/components/parameters/AmountMinCentsQuery'
+        - $ref: '#/components/parameters/AmountMaxCentsQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: Paginated disbursement list
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListDisbursementsResponse'
+              example:
+                data:
+                  - id: dsb_demo001
+                    tendero_id: usr_t001
+                    distribuidor_id: dist_001
+                    amount_cents: 250000
+                    currency: MXN
+                    status: pending
+                    created_at: '2026-05-20T10:30:00.000Z'
+                    decided_at: null
+                    decided_by: null
+                    reject_reason: null
+                pagination:
+                  next_cursor: eyJjcmVhdGVkX2F0IjoiMjAyNi0wNS0yMFQxMDozMDowMC4wMDBaIiwiaWQiOiJkc2JfZGVtbzAwMSJ9
+                  has_more: true
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/disbursements/{id}:
+    get:
+      tags: [Disbursements]
+      operationId: getDisbursement
+      summary: Get disbursement by id
+      description: |
+        Returns a single disbursement by public identifier, including
+        append-only audit history ordered by `created_at ASC, id ASC`.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/DisbursementIdPath'
+      responses:
+        '200':
+          description: Disbursement found
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetDisbursementResponse'
+              example:
+                data:
+                  id: dsb_demo001
+                  tendero_id: usr_t001
+                  distribuidor_id: dist_001
+                  amount_cents: 250000
+                  currency: MXN
+                  status: rejected
+                  created_at: '2026-05-20T10:30:00.000Z'
+                  decided_at: '2026-07-10T20:00:00.000Z'
+                  decided_by: ops_demo
+                  reject_reason: Documentación incompleta
+                  audit_log:
+                    - id: aud_example
+                      disbursement_id: dsb_demo001
+                      from_status: pending
+                      to_status: rejected
+                      actor_id: ops_demo
+                      reason: Documentación incompleta
+                      created_at: '2026-07-10T20:00:00.000Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/disbursements/{id}/approve:
+    post:
+      tags: [Disbursements]
+      operationId: approveDisbursement
+      summary: Approve a pending disbursement
+      description: |
+        After normal identifier and actor validation, repeating approve on an
+        already approved disbursement returns `200` without creating another
+        audit event or changing the actor and timestamp recorded by the first
+        successful decision.
+        Opposite actions after a terminal decision return `409`.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/DisbursementIdPath'
+        - $ref: '#/components/parameters/ActorIdHeader'
+      responses:
+        '200':
+          description: Approved or idempotent replay of approve
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InvalidStateTransition'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/disbursements/{id}/reject:
+    post:
+      tags: [Disbursements]
+      operationId: rejectDisbursement
+      summary: Reject a pending disbursement
+      description: |
+        Requires a normalized `reason` between 3 and 500 characters.
+        After normal identifier, actor, and body validation, repeating reject
+        on an already rejected disbursement returns `200` and preserves the
+        first actor, reason, and timestamp even when valid replay values differ.
+        Attempting to reject an approved disbursement returns `409`.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/DisbursementIdPath'
+        - $ref: '#/components/parameters/ActorIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectDisbursementBody'
+            example:
+              reason: Documentación incompleta
+      responses:
+        '200':
+          description: Rejected or idempotent replay of reject
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InvalidStateTransition'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/disbursements/seed:
+    post:
+      tags: [Disbursements]
+      operationId: seedDisbursements
+      summary: Ensure deterministic demo data exists
+      description: |
+        Non-production development and evaluation endpoint.
+        Available in local Docker Compose and host development environments.
+        Repeating the request completes only missing demo records and
+        does not reset existing operator decisions.
+        Returns `404` when `NODE_ENV=production`.
+        Not executed automatically during container startup.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Seed completed
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeedDisbursementsResponse'
+              example:
+                data:
+                  created_disbursements: 0
+                  created_audit_events: 0
+                  total_demo_disbursements: 30
+                  total_demo_audit_events: 10
+        '404':
+          $ref: '#/components/responses/RouteNotAvailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  headers:
+    RequestId:
+      description: Correlation identifier for the request.
+      schema:
+        type: string
+        example: req_a1b2c3d4e5f6
+
+  parameters:
+    RequestIdHeader:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: |
+        Optional client-provided correlation ID. When absent or invalid,
+        the server generates one and returns it on the response.
+      schema:
+        type: string
+        maxLength: 64
+        pattern: '^[a-zA-Z0-9_-]+$'
+      example: req_client_example
+
+    DisbursementIdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^dsb_[a-zA-Z0-9]+$'
+      example: dsb_abc123
+
+    ActorIdHeader:
+      name: X-Actor-Id
+      in: header
+      required: true
+      description: |
+        Temporary stand-in for the authenticated operator until auth exists.
+        Trimmed before validation; must be non-empty, at most 100 characters,
+        and contain no control or unsafe HTML/script delimiter characters.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+      example: ops_demo
+
+    StatusQuery:
+      name: status
+      in: query
+      required: false
+      description: Filter by exact lifecycle status. Unknown values return 400.
+      schema:
+        $ref: '#/components/schemas/DisbursementStatus'
+
+    DistribuidorIdQuery:
+      name: distribuidor_id
+      in: query
+      required: false
+      description: Exact distributor match after trimming whitespace. Empty values return 400.
+      schema:
+        type: string
+        minLength: 1
+      example: dist_001
+
+    AmountMinCentsQuery:
+      name: amount_min_cents
+      in: query
+      required: false
+      description: Inclusive minimum amount in minor units. Must be a non-negative integer.
+      schema:
+        type: integer
+        minimum: 0
+
+    AmountMaxCentsQuery:
+      name: amount_max_cents
+      in: query
+      required: false
+      description: Inclusive maximum amount in minor units. Must be a non-negative integer.
+      schema:
+        type: integer
+        minimum: 0
+
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Page size. Default 50, min 1, max 100. Invalid integers return 400.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+
+    CursorQuery:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque pagination cursor from a previous response.
+        Invalid, empty, or malformed values return 400.
+      schema:
+        type: string
+        minLength: 1
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, service]
+      properties:
+        status:
+          type: string
+          const: ok
+        service:
+          type: string
+          const: disbursement-ops-api
+
+    DisbursementStatus:
+      type: string
+      enum: [pending, approved, rejected]
+
+    CurrencyCode:
+      type: string
+      pattern: '^[A-Z]{3}$'
+      example: MXN
+
+    Disbursement:
+      type: object
+      required:
+        - id
+        - tendero_id
+        - distribuidor_id
+        - amount_cents
+        - currency
+        - status
+        - created_at
+        - decided_at
+        - decided_by
+        - reject_reason
+      properties:
+        id:
+          type: string
+          pattern: '^dsb_[a-zA-Z0-9]+$'
+        tendero_id:
+          type: string
+        distribuidor_id:
+          type: string
+        amount_cents:
+          type: integer
+          minimum: 1
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        status:
+          $ref: '#/components/schemas/DisbursementStatus'
+        created_at:
+          type: string
+          format: date-time
+        decided_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        decided_by:
+          oneOf:
+            - type: string
+            - type: 'null'
+        reject_reason:
+          oneOf:
+            - type: string
+            - type: 'null'
+
+    AuditEvent:
+      type: object
+      required:
+        - id
+        - disbursement_id
+        - from_status
+        - to_status
+        - actor_id
+        - created_at
+        - reason
+      properties:
+        id:
+          type: string
+        disbursement_id:
+          type: string
+        from_status:
+          type: string
+          const: pending
+        to_status:
+          type: string
+          enum: [approved, rejected]
+        actor_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        reason:
+          oneOf:
+            - type: string
+            - type: 'null'
+
+    DisbursementDetail:
+      allOf:
+        - $ref: '#/components/schemas/Disbursement'
+        - type: object
+          required: [audit_log]
+          properties:
+            audit_log:
+              type: array
+              items:
+                $ref: '#/components/schemas/AuditEvent'
+
+    Pagination:
+      type: object
+      required: [next_cursor, has_more]
+      properties:
+        next_cursor:
+          oneOf:
+            - type: string
+            - type: 'null'
+          description: Opaque cursor for the next page, or null when no more results.
+        has_more:
+          type: boolean
+
+    ListDisbursementsResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Disbursement'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    GetDisbursementResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/DisbursementDetail'
+
+    DecisionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Disbursement'
+
+    SeedDisbursementsResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required:
+            - created_disbursements
+            - created_audit_events
+            - total_demo_disbursements
+            - total_demo_audit_events
+          properties:
+            created_disbursements:
+              type: integer
+              minimum: 0
+            created_audit_events:
+              type: integer
+              minimum: 0
+            total_demo_disbursements:
+              type: integer
+              minimum: 0
+            total_demo_audit_events:
+              type: integer
+              minimum: 0
+
+    RejectDisbursementBody:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+          description: Trimmed server-side; minimum length applies after trim.
+
+    ApiErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details, request_id]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              oneOf:
+                - type: object
+                - type: array
+                - type: string
+                - type: number
+                - type: boolean
+                - type: 'null'
+            request_id:
+              type: string
+
+  responses:
+    ValidationError:
+      description: Request validation failed
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: amount_min_cents cannot be greater than amount_max_cents
+              details:
+                fields:
+                  amount_min_cents: must be less than or equal to amount_max_cents
+              request_id: req_validation_example
+
+    NotFound:
+      description: Disbursement not found
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+          example:
+            error:
+              code: DISBURSEMENT_NOT_FOUND
+              message: Disbursement dsb_abc123 was not found
+              details: null
+              request_id: req_not_found_example
+
+    InvalidStateTransition:
+      description: Invalid or conflicting state transition
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+          example:
+            error:
+              code: INVALID_STATE_TRANSITION
+              message: Cannot reject an approved disbursement
+              details:
+                current_status: approved
+                requested_action: reject
+              request_id: req_conflict_example
+
+    RouteNotAvailable:
+      description: Route is unavailable in the current environment
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+          example:
+            error:
+              code: ROUTE_NOT_AVAILABLE
+              message: Seed endpoint is not available in production
+              details: null
+              request_id: req_route_example
+
+    InternalError:
+      description: Unexpected server error
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: An unexpected error occurred
+              details: null
+              request_id: req_internal_example
