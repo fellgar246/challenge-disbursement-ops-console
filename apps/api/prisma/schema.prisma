@@ -27,6 +27,7 @@ model Disbursement {
   auditEvents     AuditEvent[]
 
   @@index([status, createdAt(sort: Desc), id(sort: Desc)], map: "disbursements_status_created_id_idx")
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "disbursements_created_id_idx")
   @@index([distribuidorId], map: "disbursements_distribuidor_id_idx")
   @@index([amountCents], map: "disbursements_amount_cents_idx")
   @@map("disbursements")

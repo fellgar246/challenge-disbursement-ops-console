@@ -12,6 +12,7 @@
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "test:integration": "pnpm --filter @disbursement-ops/api test:integration",
     "build": "pnpm -r build",
     "db:generate": "pnpm --filter @disbursement-ops/api db:generate",
     "db:migrate": "pnpm --filter @disbursement-ops/api db:migrate",
