@@ -251,7 +251,7 @@ Integration tests use an isolated `integration_test` schema. UI tests mock the A
 
 <!-- TODO: add your actual/estimated total implementation time here -->
 
-Estimated implementation time: _to be filled by author_.
+Estimated implementation time: **2 hours 37 minutes**.
 
 ## Final status
 
